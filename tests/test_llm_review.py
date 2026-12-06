@@ -72,7 +72,7 @@ class ReviewTests(unittest.TestCase):
         s=sample()
         with tempfile.TemporaryDirectory() as d:
             binary=Path(d)/'opencode'; payload=json.dumps({'type':'text','part':{'text':json.dumps(selection(s))}})
-            binary.write_text('#!/usr/bin/env python3\nimport os,sys\nassert "TELEGRAM_BOT_TOKEN" not in os.environ\nassert "--standalone" in sys.argv\nassert "--file" in sys.argv\nprint('+repr(payload)+')\n')
+            binary.write_text('#!/usr/bin/env python3\nimport os,sys\nassert "TELEGRAM_BOT_TOKEN" not in os.environ\nassert "--standalone" in sys.argv\nassert "--file" in sys.argv\nassert sys.argv[sys.argv.index("--model")+1] == "openai/gpt-6-luna#high"\nprint('+repr(payload)+')\n')
             binary.chmod(0o755)
             with patch.dict(os.environ,{'TELEGRAM_BOT_TOKEN':'test-secret','MARKET_LLM_MODEL':llm.MODEL}):
                 self.assertEqual(llm.run_opencode(llm.context(s),binary,Path(d),timeout=10),selection(s))

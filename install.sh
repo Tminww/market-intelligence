@@ -33,7 +33,7 @@ if [ ! -e /etc/market-agent/telegram.env ]; then
 fi
 if [ ! -e /etc/market-agent/llm.env ]; then
   install -m 0600 -o root -g root /dev/null /etc/market-agent/llm.env
-  printf 'MARKET_LLM_MODEL=openai/gpt-6.2-sol\n' > /etc/market-agent/llm.env
+  printf 'MARKET_LLM_MODEL="openai/gpt-6-luna#high"\n' > /etc/market-agent/llm.env
 fi
 install -m 0644 systemd/market-agent.service systemd/market-collect.service systemd/market-llm.service systemd/market-notify.service systemd/market-agent.timer /etc/systemd/system/
 systemctl daemon-reload

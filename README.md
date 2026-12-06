@@ -107,7 +107,7 @@ runuser -u market-analyst -- env HOME=/var/lib/market-analyst PWD=/opt/market-ag
 При браузерной авторизации используйте SSH local port forwarding на фактический callback-порт, не открывайте порт наружу. При наличии поддерживаемого device code можно использовать его. После авторизации проверьте реальный ответ модели:
 
 ```sh
-runuser -u market-analyst -- env HOME=/var/lib/market-analyst PWD=/opt/market-agent/reviewer /opt/market-agent/bin/opencode run --standalone --model openai/gpt-6.2-sol "Ответь одним словом: подключено"
+runuser -u market-analyst -- env HOME=/var/lib/market-analyst PWD=/opt/market-agent/reviewer /opt/market-agent/bin/opencode run --standalone --model openai/gpt-6-luna#high "Ответь одним словом: подключено"
 ```
 
 При успешном тесте включите LLM и запустите полный цикл:
@@ -118,7 +118,8 @@ systemctl start --no-block market-agent.service
 journalctl -u market-agent.service -u market-collect.service -u market-llm.service -u market-notify.service -f
 ```
 
-Модель можно изменить в /etc/market-agent/llm.env (MARKET_LLM_MODEL). После успешного отчёта включить/возобновить таймер: `systemctl enable --now market-agent.timer`. Выключить LLM, сохранив отчёты: `rm -f /etc/market-agent/llm.enabled`. Изменения конфигурации, базы, токенов Telegram, TLS bundle и расписания при обновлении не перезаписываются. Дополнительный TLS CA используется только для запросов коллектора к MOEX; Telegram и OpenCode используют стандартную проверку TLS.
+Модель можно изменить в /etc/market-agent/llm.env (MARKET_LLM_MODEL).
+OpenCode v2 использует суффикс `#high` для варианта интенсивности рассуждений. Для уже установленного агента сохранённый `/etc/market-agent/llm.env` не перезаписывается: установите `MARKET_LLM_MODEL="openai/gpt-6-luna#high"` вручную и проверьте реальный ответ модели. Если вариант недоступен, обзор перейдёт в резервный режим. После успешного отчёта включить/возобновить таймер: `systemctl enable --now market-agent.timer`. Выключить LLM, сохранив отчёты: `rm -f /etc/market-agent/llm.enabled`. Изменения конфигурации, базы, токенов Telegram, TLS bundle и расписания при обновлении не перезаписываются. Дополнительный TLS CA используется только для запросов коллектора к MOEX; Telegram и OpenCode используют стандартную проверку TLS.
 
 OpenCode работает с ограничением 480 МБ RAM и таймаутом 5 минут, --standalone, без инструментов (V2 permissions/policies deny), отдельной учётной записью, без доступа к Telegram-токену, исходной SQLite и приватному конфигу. Snapshot для модели содержит позиции и рассчитанные показатели: эти данные передаются провайдеру OpenAI и могут сохраняться в локальной истории OpenCode. Не включайте LLM, если не согласны на такую передачу. Модель не получает торговые полномочия. Результат ограничен строгим JSON с идентификаторами из текущего снимка; stale/invalid/error/timeout -> обычный обзор. Если индекс не подтверждён, LLM пропускается. При недоступной части портфеля точный ребаланс не предлагается.
 
