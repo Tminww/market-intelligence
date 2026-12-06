@@ -7,6 +7,7 @@ PropagatesStopTo=market-collect.service market-llm.service market-notify.service
 [Service]
 Type=oneshot
 # Privileged launcher executes fixed systemctl commands only. Each worker has its own user.
+ExecStartPre=-/usr/bin/systemctl stop market-intraday.service
 ExecStart=/usr/bin/systemctl start market-collect.service
 ExecStart=-/usr/bin/systemctl start market-llm.service
 ExecStart=/usr/bin/systemctl start market-notify.service

@@ -24,7 +24,7 @@ def simulate(plan,bars,observed_at,cost):
     If no fill in the allowed range or gap/wait is too large, discard.
     Stop has priority if target and stop occur in same candle.
     """
-    eligible=[r for r in bars if intr.candle_time(r[0])>=observed_at]
+    eligible=[r for r in bars if intr.candle_time(r[0])>observed_at]
     if not eligible: return None
     first=eligible[0]; start=intr.candle_time(first[0])
     if start-observed_at>dt.timedelta(minutes=60): return {'state':'NO_FILL','end':first[0]}

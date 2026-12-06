@@ -346,8 +346,8 @@ def run(config, data_dir, no_telegram=False, handoff_dir=None):
     if fund:
         report.append(f"Неопознанный фонд {fund['name']} x{fund['quantity']}: {fmt(fund['snapshot_value_rub'],' ₽')} только по старому снимку, не включён в текущую оценку.")
     known=sum(vals.values())+cash
-    report.append(f"Подтверждённая по срезу часть модельного портфеля + исходные рубли: {fmt(known,' ₽')}. {'Полный NAV недоступен.' if stale or fund else 'Модельный NAV, без сверки корпоративных действий/денежных потоков.'}")
     allocation=mp.allocation(config,policy,{t:m.get('close') for t,m in metrics.items()},valid,split_uncertain,bench_day)
+    report.append(f"Подтверждённая по срезу часть модельного портфеля + исходные рубли: {fmt(allocation['nav'],' ₽')}. {'Полный NAV недоступен.' if not allocation['complete'] else 'Модельный NAV, без сверки всех корпоративных действий/денежных потоков.'}")
     if not allocation['complete']:
         report.append("Ребалансировка в точных лотах заблокирована: нет подтверждённой полной стоимости/спецификаций инструментов.")
     report.extend(mp.describe_allocation(allocation,policy))
