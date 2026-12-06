@@ -351,7 +351,14 @@ def run(config, data_dir, no_telegram=False, handoff_dir=None):
     if not allocation['complete']:
         report.append("Ребалансировка в точных лотах заблокирована: нет подтверждённой полной стоимости/спецификаций инструментов.")
     report.extend(mp.describe_allocation(allocation,policy))
+    fund_review=mp.fund_review(config,policy,metrics,{t:r[-1][0] if r else None for t,r in series.items()},valid,bench_day)
+    report.extend(mp.describe_funds(fund_review))
     report.extend(split_notes)
+    try:
+        from intraday import journal_summary
+        report.extend(journal_summary(data_dir/'signals.sqlite3',now))
+    except (OSError,ValueError,sqlite3.Error):
+        report.append('Журнал внутридневных идей недоступен.')
     report += ["", "ТЕХНИКА | дата | цена | RSI14 | EMA20/50/200 | MACD hist | ATR% | RVOL | 5/21/63 сессии"]
     candidates=[]
     for t in watch:
@@ -397,7 +404,7 @@ def run(config, data_dir, no_telegram=False, handoff_dir=None):
                   "status":status,"benchmark":benchmark,"benchmark_ok":bench_ok,
                   "instruments":{t:{"date":series[t][-1][0] if series[t] else None,"count":len(series[t]),"valid":valid(t),"kind":mp.kind(t,policy),"split_uncertain":split_uncertain[t],"metrics":metrics[t],"error":errors.get(t),"rejected":rejected.get(t,0)} for t in instruments},
                   "portfolio":{"configured":configured,"complete":complete,"positions":{t:float(q) for t,q in config['positions'].items()},"snapshot_date":config.get('portfolio_snapshot_date'),"cash_rub":cash,"value_rub":allocation['nav'],"unresolved_fund":bool(fund),"max_weight_pct":policy['max_equity_weight']*100},
-                  "allocation":allocation,
+                  "allocation":allocation,"fund_research":fund_review,
                   "breakout_candidates":candidates,"correlations":correlations,
                   "limitations":["price returns; selected verified splits adjusted, no dividend adjustment","no fundamental or news data","no verified exchange calendar","experimental rules not backtested","portfolio is a static snapshot, not broker account"]}
         atomic_json(Path(handoff_dir)/"snapshot.json",snapshot)

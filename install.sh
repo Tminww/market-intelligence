@@ -22,7 +22,7 @@ install -d -m 0700 -o market-analyst -g market-analyst /var/lib/market-analyst
 install -d -m 0755 -o root -g root /var/lib/market-agent-exchange
 install -d -m 2750 -o market-agent -g market-analyst /var/lib/market-agent-exchange/input
 install -d -m 2750 -o market-analyst -g market-agent /var/lib/market-agent-exchange/output
-install -m 0755 agent.py llm_review.py market_policy.py intraday.py /opt/market-agent/
+install -m 0755 agent.py llm_review.py market_policy.py intraday.py backtest.py /opt/market-agent/
 install -m 0644 portfolio_policy.json /opt/market-agent/
 install -m 0644 reviewer/opencode.json /opt/market-agent/reviewer/opencode.json
 if [ ! -e /etc/market-agent/config.json ]; then

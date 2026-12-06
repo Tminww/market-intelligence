@@ -61,6 +61,16 @@
       "board": "TQBR",
       "source": "https://www.moex.com/ru/funds/zpif/ru000a1099u0",
       "disclosure": "https://www.sfn-am.ru/disclosure/fund/fond-sovremennyi-9"
+    },
+    "XSKLAD": {
+      "name": "Современный 10",
+      "isin": "RU000A10D822",
+      "manager": "СФН",
+      "focus": "Складская недвижимость; проверить фактический состав",
+      "qualified_only": false,
+      "board": "TQBR",
+      "source": "https://www.moex.com/ru/funds/zpif/xsklad",
+      "disclosure": "https://www.sfn-am.ru/funds"
     }
   },
   "excluded_qualified": [
@@ -122,5 +132,6 @@
         "source": "https://spbexchange.ru/about/news/e5d3f05f-af83-4f0d-b85a-7dd6cfe6b98b/"
       }
     ]
-  }
+  },
+  "max_open_ideas": 6
 }

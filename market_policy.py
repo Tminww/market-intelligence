@@ -108,7 +108,8 @@ def allocation(config,policy,prices,valid,uncertain,snapshot_day=None):
     for sector in ('finance','consumer','technology','utilities','telecom'):
         if sectors.get(sector,0)<nav*.04:
             candidates=[t for t,s in p['sectors'].items() if s==sector and t not in positions and p['issuer_aliases'].get(t,t) not in issuers]
-            result['sector_gaps'].append({'sector':sector,'tickers':candidates})
+            goal=max(0,p['target_weights']['equity']-p['max_commodity_weight'])/5
+            result['sector_gaps'].append({'sector':sector,'tickers':candidates,'illustrative_budget_rub':max(0,nav*goal-sectors.get(sector,0))})
     result['candidate_funds']=[t for t,m in p['real_estate'].items() if not m['qualified_only'] and t not in positions]
     return result
 
@@ -125,11 +126,59 @@ def describe_allocation(a,p):
         for t,x in a['fund_overweights'].items(): lines.append(f"{t}: превышение лимита отдельного фонда ~{x:,.0f} ₽.")
         for t,x in a['manager_overweights'].items(): lines.append(f"{t}: превышение лимита УК ~{x:,.0f} ₽.")
         if a['commodity_excess']>0: lines.append(f"Сырьевые отрасли: превышение общего ориентира ~{a['commodity_excess']:,.0f} ₽.")
-        for gap in a['sector_gaps']: lines.append(f"Недостающий сектор {SECTOR_LABELS[gap['sector']]}: исследовать {', '.join(gap['tickers'])}.")
+        for gap in a['sector_gaps']: lines.append(f"Недостающий сектор {SECTOR_LABELS[gap['sector']]}: исследовать {', '.join(gap['tickers'])}; условный бюджет сектора ~{gap['illustrative_budget_rub']:,.0f} ₽ (не заявка).")
         lines.append('Разницы классов, эмитентов и сырьевой группы пересекаются; НЕ суммировать. Сначала пополнения/дивиденды, затем постепенные сокращения; сохранить резерв. Не считать SBMM свободными рублями.')
     lines += ['','КОММЕРЧЕСКАЯ НЕДВИЖИМОСТЬ — отдельный список исследования, не внутридневная торговля',
               f"Каталог проверен {p['checked']}; карточка MOEX не гарантирует доступность у Сбера/на ИИС. Для ЗПИФ необходима проверка тестирования и доступа. Перед покупкой проверить свежую СЧА на пай, дисконт/премию, арендные выплаты после расходов, долговую нагрузку, арендаторов, вакантность, срок фонда, комиссию УК, оборот и спред. Не сравнивать исторические выплаты с гарантированной доходностью."]
     for t,m in p['real_estate'].items():
         if not m['qualified_only']:
             lines.append(f"{t} — {m['name']} ({m['focus']}); MOEX: неквал на дату проверки. {m['source']} | {m['disclosure']}")
+    return lines
+
+
+def diversification_gate(t,config,p,a):
+    # No new buy observation in an already concentrated commodity cluster or duplicate issuer.
+    if kind(t,p)!='equity': return False
+    held={p['issuer_aliases'].get(x,x) for x,q in config['positions'].items() if q>0}
+    if p['issuer_aliases'].get(t,t) in held: return False
+    if a.get('complete') and a.get('commodity_excess',0)>0 and p['sectors'].get(t) in COMMODITIES:
+        return False
+    return True
+
+
+def fund_review(config,p,metrics,dates,valid,as_of):
+    """Fund fundamentals are NOT inferred from price; optional dated official disclosures
+    are supplied locally by the owner after verification. Never synthesize missing NAV/yield."""
+    results=[]
+    for t,meta in p['real_estate'].items():
+        m=metrics.get(t,{})
+        row={'ticker':t,'name':meta['name'],'date':dates.get(t),'price':m.get('close'),'valid':bool(valid(t)),'median_turnover20':m.get('median_turnover20'),'nav_per_unit':None,'discount_pct':None,'cash_distribution_yield_pct':None,'status':'RESEARCH_ONLY','source':meta['source'],'disclosure':meta['disclosure']}
+        fund=config.get('fund_disclosures',{}).get(t,{})
+        try:
+            d=dt.date.fromisoformat(fund['as_of'])
+            end=dt.date.fromisoformat(as_of)
+            nav=float(fund['nav_per_unit']); source=fund['source']
+            if 0< nav < float('inf') and 0<=(end-d).days<=90 and isinstance(source,str) and source.startswith('https://') and row['valid'] and row['price']:
+                row.update(nav_per_unit=nav,discount_pct=100*(1-row['price']/nav),nav_as_of=str(d),nav_source=source)
+            # Payout yield is trailing cash paid / current price, not promised annual income.
+            paid=fund.get('cash_distributions_12m')
+            if row['nav_per_unit'] and isinstance(paid,(int,float)) and math.isfinite(paid) and paid>=0 and fund.get('payout_as_of')==as_of:
+                row['cash_distribution_yield_pct']=100*paid/row['price']
+        except (ValueError,TypeError,KeyError,OverflowError):
+            pass
+        results.append(row)
+    return results
+
+
+def describe_funds(rows):
+    lines=['','СТАТИСТИКА ЗПИФОВ НЕДВИЖИМОСТИ']
+    for x in rows:
+        price=f"{x['price']:.2f} ₽" if x['price'] is not None else 'н/д'
+        turnover=f"~{x['median_turnover20']:,.0f} ₽/сессию" if x['median_turnover20'] else 'н/д'
+        nav=(f"СЧА/пай {x['nav_per_unit']:.2f} ₽ на {x['nav_as_of']}; дисконт {x['discount_pct']:+.1f}%; {x['nav_source']}"
+             if x['nav_per_unit'] is not None else 'Нет подтверждённой свежей СЧА на пай — дисконт не рассчитан.')
+        lines.append(f"{x['ticker']} {x['name']}: {price} ({x['date'] or 'н/д'}; {'срез совпадает' if x['valid'] else 'срез не подтверждён'}), медианный оборот20 {turnover}. {nav}")
+        if x['cash_distribution_yield_pct'] is not None:
+            lines.append(f"Выплаты за 12 мес. / цена: {x['cash_distribution_yield_pct']:.2f}% (прошлые выплаты, не прогноз).")
+        lines.append('Статус: исследовать; доступ у брокера, состав активов, долги, выплаты и спред требуют подтверждения.')
     return lines

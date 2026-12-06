@@ -63,6 +63,14 @@ def quote_spec(t,market,board,fetch=agent.request_json):
     if not row: return {'lot':None,'qualified':None}
     lot=agent.number(row.get('LOTSIZE'))
     flag=str(row.get('QINVESTOR',row.get('ISQUALIFIEDINVESTORS',''))).upper()
+    if flag not in ('Y','1','TRUE','YES','N','0','FALSE','NO'):
+        try:
+            desc=agent.table(fetch(f'{agent.MOEX}/securities/{agent.safe_code(t)}.json?iss.meta=off&iss.only=description',attempts=1),'description')
+            d={str(x.get('name','')).upper():x.get('value') for x in desc}
+            if str(d.get('SECID',t)).upper()==t.upper():
+                flag=str(d.get('ISQUALIFIEDINVESTORS','')).upper()
+        except (ValueError,RuntimeError,OSError,KeyError,TypeError):
+            pass
     qualified=True if flag in ('Y','1','TRUE','YES') else False if flag in ('N','0','FALSE','NO') else None
     return {'lot':int(lot) if lot and lot.is_integer() and lot>0 else None,'qualified':qualified}
 
@@ -114,8 +122,36 @@ def init_db(path):
     CREATE TABLE IF NOT EXISTS ideas(id TEXT PRIMARY KEY,ticker TEXT NOT NULL,rule TEXT NOT NULL,created TEXT NOT NULL,last_bar TEXT NOT NULL,state TEXT NOT NULL,payload TEXT NOT NULL);
     CREATE UNIQUE INDEX IF NOT EXISTS active_idea ON ideas(ticker,rule) WHERE state='WATCH';
     CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,created TEXT NOT NULL,message TEXT NOT NULL,sent_at TEXT);
+    CREATE TABLE IF NOT EXISTS bars(ticker TEXT,interval INTEGER,begin TEXT,open REAL,high REAL,low REAL,close REAL,volume REAL,end TEXT,turnover REAL,PRIMARY KEY(ticker,interval,begin));
     """)
     return db
+
+
+def cache_bars(db,t,interval,rows,now):
+    with db:
+        db.executemany('INSERT OR REPLACE INTO bars VALUES(?,?,?,?,?,?,?,?,?,?)',[(t,interval,*r) for r in rows])
+        # Bounded retention; raw 10m/60m data make later replay possible.
+        db.execute('DELETE FROM bars WHERE ticker=? AND interval=? AND end<?',(t,interval,(now-dt.timedelta(days=180)).isoformat()))
+
+
+def cached_bars(db,t,interval):
+    return db.execute('SELECT begin,open,high,low,close,volume,end,turnover FROM bars WHERE ticker=? AND interval=? ORDER BY begin',(t,interval)).fetchall()
+
+
+def journal_summary(path,now):
+    lines=['','ЖУРНАЛ УСЛОВНЫХ ИДЕЙ — НЕ реальные сделки']
+    if not Path(path).exists(): return lines+['История ещё не накоплена.']
+    db=sqlite3.connect(path,timeout=5)
+    try:
+        for days in (7,30):
+            counts=dict(db.execute('SELECT state,count(*) FROM ideas WHERE created>=? GROUP BY state',((now-dt.timedelta(days=days)).isoformat(),)).fetchall())
+            lines.append(f'{days} дней: '+(', '.join(f'{k}={v}' for k,v in sorted(counts.items())) if counts else 'нет идей'))
+        for t,state,raw in db.execute("SELECT ticker,state,payload FROM ideas WHERE state='WATCH' ORDER BY created DESC LIMIT 6"):
+            p=json.loads(raw)
+            lines.append(f"{t}: наблюдение {p['level']:.2f}–{p['max_entry']:.2f}, отмена {p['stop']:.2f}, ориентир {p['target']:.2f}.")
+        lines.append('Достижение ориентира не является прибылью: факт и цена исполнения неизвестны.')
+        return lines
+    finally: db.close()
 
 
 def enqueue(db,key,now,msg):
@@ -141,7 +177,7 @@ def persist_observations(db,t,rows,plan,now,held_review=False):
             key,raw,last,created=active; prev=json.loads(raw)
             prev.update(last_bar=last,created=created)
             # If available history starts after last checked time, the path is unknown.
-            if rows and candle_time(rows[0][0])>candle_time(last)+dt.timedelta(hours=12):
+            if rows and candle_time(rows[0][0])>candle_time(last):
                 state,checked='UNKNOWN',rows[-1][6]
             else: state,checked=advance_idea(prev,rows,now)
             db.execute('UPDATE ideas SET state=?,last_bar=? WHERE id=?',(state,checked,key))
@@ -191,7 +227,7 @@ def run(config,data_dir,exchange=EXCHANGE,no_telegram=False,now=None):
     held=set(config['positions'])
     watch=list(dict.fromkeys([*sorted(active),*config['positions'],*config['watchlist']]))
     nav=s.get('allocation',{}).get('nav') if s.get('allocation',{}).get('complete') else None
-    checked=errors=0
+    checked=errors=unknown_eligibility=0
     for t in watch:
         # Never use equity breakout rules for liquidity funds, RE funds or unknown instruments.
         if mp.kind(t,p)!='equity': continue
@@ -199,18 +235,28 @@ def run(config,data_dir,exchange=EXCHANGE,no_telegram=False,now=None):
         day=s['instruments'].get(t,{})
         try:
             rows=intraday_candles(t,spec['market'],spec['board'],10,now,p['delay_minutes'])
+            cache_bars(db,t,10,rows,now)
             if not fresh(rows,now,p): continue
             checked+=1
             plan=None
+            # Refresh hourly series at most once per 60 minutes per instrument, persist for replay.
+            last_hour=db.execute('SELECT max(end) FROM bars WHERE ticker=? AND interval=60',(t,)).fetchone()[0]
+            if not last_hour or now-candle_time(last_hour)>dt.timedelta(minutes=75):
+                hours=intraday_candles(t,spec['market'],spec['board'],60,now,p['delay_minutes'])
+                cache_bars(db,t,60,hours,now)
+            hours=cached_bars(db,t,60)
+            hours=[r for r in hours if candle_time(r[6])<=candle_time(rows[-1][6])][-200:]
             m=day.get('metrics',{})
-            if t not in active and t not in held and day.get('valid') and not m.get('jump_flag'):
+            open_count=db.execute("SELECT count(*) FROM ideas WHERE state='WATCH'").fetchone()[0]
+            if t not in active and t not in held and day.get('valid') and not m.get('jump_flag') and open_count<p.get('max_open_ideas',6) and mp.diversification_gate(t,config,p,s.get('allocation',{})):
                 # Require the daily market not to be in a deep downtrend for new tactical entries.
                 bm=s['instruments'][s['benchmark']]['metrics']
                 if bm.get('ema20') is not None and bm.get('close',0)>=bm['ema20']*.98:
-                    hours=intraday_candles(t,spec['market'],spec['board'],60,now,p['delay_minutes'])
-                    hours=[r for r in hours if candle_time(r[6])<=candle_time(rows[-1][6])]
-                    q=quote_spec(t,spec['market'],spec['board'])
-                    if q['qualified'] is False: plan=research_plan(t,rows,hours,day,p,nav,q['lot'])
+                    # Only query specifications for otherwise qualifying research ideas.
+                    if research_plan(t,rows,hours,day,p):
+                        q=quote_spec(t,spec['market'],spec['board'])
+                        if q['qualified'] is False and q['lot']: plan=research_plan(t,rows,hours,day,p,nav,q['lot'])
+                        elif q['qualified'] is None: unknown_eligibility+=1
                     # Unknown eligibility deliberately blocks entry alerts; can be researched manually.
             weak=bool(t in held and len(rows)>=21 and day.get('valid') and not m.get('jump_flag') and m.get('ema20') and m.get('ema50') and m['close']<m['ema20']<m['ema50'] and rows[-1][4]<min(r[3] for r in rows[-21:-1]))
             persist_observations(db,t,rows,plan,now,weak)
@@ -219,7 +265,7 @@ def run(config,data_dir,exchange=EXCHANGE,no_telegram=False,now=None):
         time.sleep(.15)
     deliver(db,now,not no_telegram)
     db.close()
-    print(f'Intraday: {checked} fresh instruments; {errors} fetch/validation errors. No fresh bars means no new alerts.')
+    print(f'Intraday: {checked} fresh instruments; {errors} fetch/validation errors; {unknown_eligibility} otherwise qualifying ideas blocked by unknown eligibility. No fresh bars means no new alerts.')
     return 0
 
 

@@ -6,6 +6,7 @@ from unittest.mock import patch
 import agent
 import intraday as intr
 import market_policy as mp
+import backtest as bt
 
 class PolicyTests(unittest.TestCase):
     def setUp(self): self.p=mp.load_policy()
@@ -77,5 +78,32 @@ class IntradayTests(unittest.TestCase):
         self.assertIsNone(intr.quote_spec('SBER','shares','TQBR',lambda *a,**k:r)['qualified'])
         r['securities']['columns'].append('QINVESTOR'); r['securities']['data'][0].append('N')
         self.assertEqual(intr.quote_spec('SBER','shares','TQBR',lambda *a,**k:r),{'lot':10,'qualified':False})
+
+class ReplayTests(unittest.TestCase):
+    def test_fill_next_open_and_stop_priority(self):
+        now=dt.datetime(2026,12,7,13,0,tzinfo=agent.MSK)
+        def row(minutes,o,h,l,c):
+            b=now+dt.timedelta(minutes=minutes)
+            return (b.isoformat(),o,h,l,c,100,(b+dt.timedelta(minutes=10)).isoformat(),10000)
+        plan={'level':99,'max_entry':101,'stop':95,'target':110}
+        # A pre-observation bar must never be treated as an executable entry.
+        bars=[row(-10,100,110,94,100),row(10,100,111,94,100)]
+        r=bt.simulate(plan,bars,now,.0035)
+        self.assertEqual(r['state'],'STOP'); self.assertEqual(r['exit'],95)
+        self.assertLess(r['return_pct'],-5)
+        self.assertEqual(bt.simulate(plan,[row(10,103,112,101,110)],now,.0035)['state'],'NO_FILL')
+    def test_qualification_description_fallback(self):
+        answers=[{'securities':{'columns':['SECID','BOARDID','LOTSIZE'],'data':[['SBER','TQBR',10]]}},
+                 {'description':{'columns':['name','value'],'data':[['SECID','SBER'],['ISQUALIFIEDINVESTORS',0]]}}]
+        self.assertEqual(intr.quote_spec('SBER','shares','TQBR',lambda *a,**k:answers.pop(0)),{'lot':10,'qualified':False})
+    def test_fund_nav_requires_fresh_source(self):
+        p=mp.load_policy()
+        cfg={'fund_disclosures':{'XACCSK':{'as_of':'2026-11-30','nav_per_unit':100,'source':'https://accent.ru/fonds/'}}}
+        rows=mp.fund_review(cfg,p,{'XACCSK':{'close':90}},{'XACCSK':'2026-12-04'},lambda t:t=='XACCSK','2026-12-04')
+        x=next(r for r in rows if r['ticker']=='XACCSK')
+        self.assertAlmostEqual(x['discount_pct'],10)
+        self.assertIsNone(x['cash_distribution_yield_pct'])
+        rows=mp.fund_review(cfg,p,{'XACCSK':{'close':90}},{'XACCSK':'2027-04-04'},lambda t:t=='XACCSK','2027-04-04')
+        self.assertIsNone(next(r for r in rows if r['ticker']=='XACCSK')['discount_pct'])
 
 if __name__=='__main__': unittest.main()
