@@ -1,0 +1,24 @@
+[Unit]
+Description=Send validated short overview and full report to Telegram
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=market-agent
+Group=market-agent
+EnvironmentFile=/etc/market-agent/telegram.env
+UnsetEnvironment=SSL_CERT_FILE SSL_CERT_DIR
+ExecStart=/usr/bin/python3 /opt/market-agent/llm_review.py notify
+WorkingDirectory=/var/lib/market-agent
+TimeoutStartSec=2min
+MemoryMax=100M
+CPUQuota=80%
+Nice=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=/var/lib/market-analyst
+ReadWritePaths=/var/lib/market-agent

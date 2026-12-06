@@ -1,0 +1,26 @@
+[Unit]
+Description=Optional isolated OpenCode market review
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/market-agent/llm.enabled
+
+[Service]
+Type=oneshot
+User=market-analyst
+Group=market-analyst
+WorkingDirectory=/opt/market-agent/reviewer
+Environment=HOME=/var/lib/market-analyst
+EnvironmentFile=-/etc/market-agent/llm.env
+UnsetEnvironment=TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID SSL_CERT_FILE SSL_CERT_DIR
+ExecStart=/usr/bin/python3 /opt/market-agent/llm_review.py review
+TimeoutStartSec=5min
+MemoryMax=480M
+CPUQuota=80%
+Nice=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=/var/lib/market-agent /etc/market-agent
+ReadWritePaths=/var/lib/market-analyst /var/lib/market-agent-exchange/output

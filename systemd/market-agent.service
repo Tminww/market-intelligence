@@ -1,22 +1,13 @@
 [Unit]
-Description=Read-only MOEX market research and Telegram report
+Description=MOEX research pipeline (collect, optional LLM review, Telegram)
 Wants=network-online.target
 After=network-online.target
+PropagatesStopTo=market-collect.service market-llm.service market-notify.service
 
 [Service]
 Type=oneshot
-User=market-agent
-Group=market-agent
-EnvironmentFile=/etc/market-agent/telegram.env
-ExecStart=/usr/bin/python3 /opt/market-agent/agent.py
-WorkingDirectory=/var/lib/market-agent
-TimeoutStartSec=45min
-MemoryMax=350M
-CPUQuota=80%
-Nice=10
-UMask=0077
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=/var/lib/market-agent
+# Privileged launcher executes fixed systemctl commands only. Each worker has its own user.
+ExecStart=/usr/bin/systemctl start market-collect.service
+ExecStart=-/usr/bin/systemctl start market-llm.service
+ExecStart=/usr/bin/systemctl start market-notify.service
+TimeoutStartSec=55min

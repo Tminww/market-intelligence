@@ -1,0 +1,23 @@
+[Unit]
+Description=Collect and validate MOEX data
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=market-agent
+Group=market-agent
+ExecStart=/usr/bin/python3 /opt/market-agent/agent.py --no-telegram --handoff-dir /var/lib/market-agent-exchange/input
+WorkingDirectory=/var/lib/market-agent
+SuccessExitStatus=2
+TimeoutStartSec=45min
+MemoryMax=350M
+CPUQuota=80%
+Nice=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/market-agent /var/lib/market-agent-exchange/input
+UnsetEnvironment=TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID SSL_CERT_FILE SSL_CERT_DIR

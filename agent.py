@@ -9,6 +9,7 @@ import math
 import os
 import re
 import sqlite3
+import ssl
 import statistics as st
 import sys
 import time
@@ -38,7 +39,9 @@ def request_json(url, *, data=None, headers=None, attempts=1):
     for i in range(attempts):
         try:
             req = urllib.request.Request(url, data=data, headers=headers or {"User-Agent": "PersonalMarketResearch/0.1"})
-            with urllib.request.urlopen(req, timeout=15) as response:
+            ca = Path('/etc/market-agent/tls/ca-bundle.pem')
+            context = ssl.create_default_context(cafile=str(ca)) if urllib.parse.urlparse(url).hostname == 'iss.moex.com' and ca.is_file() else None
+            with urllib.request.urlopen(req, timeout=15, context=context) as response:
                 raw = response.read(8 * 1024 * 1024 + 1)
             if len(raw) > 8 * 1024 * 1024:
                 raise RuntimeError("response too large")
@@ -286,7 +289,9 @@ def send_report(path, caption):
     telegram("sendDocument",body=b"".join(parts),headers={"Content-Type":f"multipart/form-data; boundary={boundary}"})
 
 
-def run(config, data_dir, no_telegram=False):
+def run(config, data_dir, no_telegram=False, handoff_dir=None):
+    if handoff_dir is not None:
+        (Path(handoff_dir)/"snapshot.json").unlink(missing_ok=True)
     now=dt.datetime.now(MSK)
     end=now.date()-dt.timedelta(days=1)  # intentionally exclude current incomplete calendar day in Moscow
     db=db_open(data_dir/"market.sqlite3")
@@ -313,7 +318,7 @@ def run(config, data_dir, no_telegram=False):
         series[ticker]=load_rows(db,ticker,m,b,end)
     bench=series[benchmark]
     bench_day=bench[-1][0] if bench else None
-    bench_ok=bool(bench_day and benchmark not in errors and (end-dt.date.fromisoformat(bench_day)).days<=config.get("max_benchmark_age_days",4))
+    bench_ok=bool(bench_day and benchmark not in errors and benchmark not in rejected and (end-dt.date.fromisoformat(bench_day)).days<=config.get("max_benchmark_age_days",4))
     metrics={t:indicators(rows) for t,rows in series.items()}
     def valid(t):
         return bool(bench_ok and series[t] and series[t][-1][0]==bench_day and t not in errors and t not in rejected)
@@ -356,25 +361,38 @@ def run(config, data_dir, no_telegram=False):
                 db.execute("INSERT OR IGNORE INTO watch_events VALUES(?,?,?,?,?)",(t,series[t][-1][0],"raw_breakout20_v1",m['close'],now.isoformat()))
     report += ["", "КОРРЕЛЯЦИИ PEARSON | 5 / 21 / 63 сессии IMOEX", "Синхронные интервалы доходностей, требуются все N пар. Недельная корреляция шумна; не причинность."]
     cor_tickers=[benchmark,*config["positions"]]
+    correlations=[]
     for i,a in enumerate(cor_tickers):
         for b in cor_tickers[i+1:]:
             items=[]
             for n in (5,21,63):
                 r,count=correlation(series[a],series[b],bench,n) if bench_ok else (None,0)
                 items.append(f"{fmt(r)} (n={count})")
+                correlations.append({"left":a,"right":b,"window":n,"r":r,"n":count})
             report.append(f"{a}/{b}: "+" | ".join(items))
     report += ["", "НАБЛЮДЕНИЯ", ("Кандидаты на дополнительное исследование (пробой 20-дневного максимума, EMA20>EMA50, RSI 50–75, RVOL≥1,5): "+", ".join(candidates)) if candidates else "Нет кандидатов по экспериментальному правилу либо данные не подтверждены.", "Правило НЕ прошло бэктест и не учитывает отчётность, санкции, дивиденды, ликвидность и комиссии. Не совершать сделку только по этому условию.","", "КАЧЕСТВО ДАННЫХ"]
     report.extend([f"{t}: {e}" for t,e in errors.items()])
     report.extend([f"{t}: отклонено строк {n}" for t,n in rejected.items()])
-    report += ["Источник: https://iss.moex.com/iss/ (history; выбранные board/market в конфиге). Ряды могут быть неполными и нескорректированными.","Нет прямого доступа к Сберу, проверки корпоративных действий, фундаментального анализа, ОФЗ, новостей и внешней LLM. Корреляции только по акциям и индексу. Не финансовый консультант."]
+    report += ["Источник: https://iss.moex.com/iss/ (history; выбранные board/market в конфиге). Ряды могут быть неполными и нескорректированными.","Нет прямого доступа к Сберу, проверки корпоративных действий, фундаментального анализа, ОФЗ и новостей. Этот файл содержит только количественный срез. Корреляции только по акциям и индексу. Не финансовый консультант."]
     run_id=now.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
     path=data_dir/"reports"/f"market-{run_id}.txt"
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text("\n".join(report)+"\n",encoding="utf-8")
-    status="PARTIAL" if errors or rejected or not bench_ok else "OK_RAW_DATA"
+    status="PARTIAL" if any(not valid(t) for t in instruments) else "OK_RAW_DATA"
     with db:
         db.execute("INSERT INTO runs VALUES(?,?,?,?)",(run_id,now.isoformat(),str(path),status))
     db.close()
+    if handoff_dir is not None:
+        from llm_review import atomic_json
+        configured=bool(config.get('portfolio_snapshot_date') or config['positions'] or fund)
+        complete=bool(configured and not stale and not fund and not any(metrics[t].get('jump_flag') for t in config['positions']))
+        snapshot={"schema_version":1,"run_id":run_id,"generated_at":now.isoformat(),"as_of":bench_day,
+                  "status":status,"benchmark":benchmark,"benchmark_ok":bench_ok,
+                  "instruments":{t:{"date":series[t][-1][0] if series[t] else None,"count":len(series[t]),"valid":valid(t),"metrics":metrics[t],"error":errors.get(t),"rejected":rejected.get(t,0)} for t in instruments},
+                  "portfolio":{"configured":configured,"complete":complete,"positions":{t:float(q) for t,q in config['positions'].items()},"snapshot_date":config.get('portfolio_snapshot_date'),"cash_rub":cash,"value_rub":known,"unresolved_fund":bool(fund),"max_weight_pct":config.get('max_equity_weight',.12)*100},
+                  "breakout_candidates":candidates,"correlations":correlations,
+                  "limitations":["raw prices, no dividends/split adjustment","no fundamental or news data","no verified exchange calendar","experimental rules not backtested","portfolio is a static snapshot, not broker account"]}
+        atomic_json(Path(handoff_dir)/"snapshot.json",snapshot)
     print(f"{status}: {path}; instruments={len(instruments)}, fetch_errors={len(errors)}, research_candidates={len(candidates)}")
     if not no_telegram:
         cap=f"📊 Российский рынок | {now.date()}\nСвеча IMOEX: {bench_day or 'н/д'}\nСтатус: {status}\nКандидаты для исследования: {', '.join(candidates) or 'нет'}\nОтчёт во вложении. Не торговая рекомендация."
@@ -388,6 +406,7 @@ def main():
     parser.add_argument("--config",default="/etc/market-agent/config.json")
     parser.add_argument("--data-dir",default="/var/lib/market-agent")
     parser.add_argument("--no-telegram",action="store_true")
+    parser.add_argument("--handoff-dir",type=Path,help="Write structured snapshot for separate reviewer; requires --no-telegram")
     parser.add_argument("--chat-ids",action="store_true",help="Print private chat IDs from pending bot updates; send /start first")
     parser.add_argument("--test-telegram",action="store_true")
     args=parser.parse_args()
@@ -403,7 +422,9 @@ def main():
         print("Telegram: test sent"); return 0
     cfg=json.loads(Path(args.config).read_text(encoding="utf-8"))
     directory=Path(args.data_dir); directory.mkdir(parents=True,exist_ok=True)
-    return run(cfg,directory,args.no_telegram)
+    if args.handoff_dir is not None and not args.no_telegram:
+        parser.error("--handoff-dir requires --no-telegram")
+    return run(cfg,directory,args.no_telegram,args.handoff_dir)
 
 
 if __name__=="__main__":
