@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+telegram.env
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+reports/
+data/
+config.local.json
+config.private.json
