@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily market research at 08:00 Europe/Amsterdam
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 Europe/Amsterdam
+Persistent=true
+AccuracySec=1s
+Unit=market-agent.service
+
+[Install]
+WantedBy=timers.target

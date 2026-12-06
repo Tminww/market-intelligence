@@ -1,0 +1,22 @@
+[Unit]
+Description=Read-only MOEX market research and Telegram report
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=market-agent
+Group=market-agent
+EnvironmentFile=/etc/market-agent/telegram.env
+ExecStart=/usr/bin/python3 /opt/market-agent/agent.py
+WorkingDirectory=/var/lib/market-agent
+TimeoutStartSec=45min
+MemoryMax=350M
+CPUQuota=80%
+Nice=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/market-agent

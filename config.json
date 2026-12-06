@@ -1,0 +1,37 @@
+{
+  "history_days": 800,
+  "portfolio_snapshot_date": null,
+  "cash_rub": 0,
+  "positions": {},
+  "benchmark": {
+    "ticker": "IMOEX",
+    "market": "index",
+    "board": "SNDX"
+  },
+  "watchlist": [
+    "SIBN",
+    "PHOR",
+    "GMKN",
+    "PLZL",
+    "SBER",
+    "SBERP",
+    "X5",
+    "YDEX",
+    "MOEX",
+    "T",
+    "HEAD",
+    "IRAO",
+    "LKOH",
+    "ROSN",
+    "NVTK",
+    "MGNT",
+    "CHMF",
+    "NLMK",
+    "MTSS",
+    "TATN"
+  ],
+  "instrument_overrides": {},
+  "request_pause_seconds": 0.25,
+  "max_benchmark_age_days": 4,
+  "max_equity_weight": 0.12
+}
