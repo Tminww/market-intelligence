@@ -1,0 +1,12 @@
+[Unit]
+Description=Check delayed intraday data every 15 minutes 10:00–20:00 MSK
+
+[Timer]
+OnCalendar=*-*-* 10..19:00,15,30,45:00 Europe/Moscow
+OnCalendar=*-*-* 20:00:00 Europe/Moscow
+Persistent=false
+AccuracySec=5s
+Unit=market-intraday.service
+
+[Install]
+WantedBy=timers.target

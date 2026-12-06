@@ -19,6 +19,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 from zoneinfo import ZoneInfo
+import market_policy as mp
 
 MOEX = "https://iss.moex.com/iss"
 MSK = ZoneInfo("Europe/Moscow")
@@ -295,11 +296,12 @@ def run(config, data_dir, no_telegram=False, handoff_dir=None):
     now=dt.datetime.now(MSK)
     end=now.date()-dt.timedelta(days=1)  # intentionally exclude current incomplete calendar day in Moscow
     db=db_open(data_dir/"market.sqlite3")
-    watch=list(dict.fromkeys([*config["positions"],*config["watchlist"]]))
+    policy=mp.load_policy(config)
+    watch=mp.universe(config,policy)
     benchmark=config["benchmark"]["ticker"]
     instruments={t:config.get("instrument_overrides",{}).get(t,{"market":"shares","board":"TQBR"}) for t in watch}
     instruments[benchmark]=config["benchmark"]
-    errors={}; rejected={}; series={}
+    errors={}; rejected={}; series={}; split_notes=[]; split_uncertain={}
     for ticker, spec in instruments.items():
         m,b=spec["market"],spec["board"]
         try:
@@ -315,14 +317,21 @@ def run(config, data_dir, no_telegram=False, handoff_dir=None):
                 errors[ticker]="ISS: нет записей в запрошенном диапазоне"
         except (ValueError,RuntimeError,sqlite3.Error) as e:
             errors[ticker]=str(e)[:160]
-        series[ticker]=load_rows(db,ticker,m,b,end)
+        raw=load_rows(db,ticker,m,b,end)
+        series[ticker],notes,split_uncertain[ticker]=mp.adjust_splits(ticker,raw,policy)
+        split_notes.extend(notes)
     bench=series[benchmark]
     bench_day=bench[-1][0] if bench else None
     bench_ok=bool(bench_day and benchmark not in errors and benchmark not in rejected and (end-dt.date.fromisoformat(bench_day)).days<=config.get("max_benchmark_age_days",4))
     metrics={t:indicators(rows) for t,rows in series.items()}
+    for t,rows in series.items():
+        if metrics[t]:
+            trades=[r[4]*r[5] for r in rows[-20:] if r[5] is not None and r[5]>0]
+            metrics[t]['median_turnover20']=st.median(trades) if len(trades)==20 else 0
+            if split_uncertain[t]: metrics[t]['jump_flag']=True
     def valid(t):
         return bool(bench_ok and series[t] and series[t][-1][0]==bench_day and t not in errors and t not in rejected)
-    report=["РОССИЙСКИЙ РЫНОК — исследовательский MVP",f"Время отчёта МСК: {now.isoformat(timespec='minutes')}",f"Запрошены дневные данные по {end} включительно; текущий день исключён.",f"Последняя свеча IMOEX: {bench_day or 'н/д'}; состояние источника: {'доступен' if bench_ok else 'не подтверждено'}. Торговый календарь отдельно не проверен.","Все доходности — изменения необработанных цен, без дивидендов/сплит-коррекции. Это наблюдения, не готовые сигналы для покупки.",""]
+    report=["РОССИЙСКИЙ РЫНОК — исследовательский MVP",f"Время отчёта МСК: {now.isoformat(timespec='minutes')}",f"Запрошены дневные данные по {end} включительно; текущий день исключён.",f"Последняя свеча IMOEX: {bench_day or 'н/д'}; состояние источника: {'доступен' if bench_ok else 'не подтверждено'}. Торговый календарь отдельно не проверен.","Доходности ценовые, без дивидендов; только подтверждённые сплиты скорректированы в аналитической истории. Это наблюдения, не готовые сигналы для покупки.",""]
     report += ["РЫНОК",f"IMOEX {fmt(metrics[benchmark].get('close'))}; 1/5/21/63 сессии: "+" / ".join(fmt(metrics[benchmark].get(k),'%') for k in ('d1','d5','d21','d63')),"", "ПОРТФЕЛЬ"]
     cash=float(config["cash_rub"]); vals={}; stale=[]
     for t,q in config["positions"].items():
@@ -338,13 +347,11 @@ def run(config, data_dir, no_telegram=False, handoff_dir=None):
         report.append(f"Неопознанный фонд {fund['name']} x{fund['quantity']}: {fmt(fund['snapshot_value_rub'],' ₽')} только по старому снимку, не включён в текущую оценку.")
     known=sum(vals.values())+cash
     report.append(f"Подтверждённая по срезу часть модельного портфеля + исходные рубли: {fmt(known,' ₽')}. {'Полный NAV недоступен.' if stale or fund else 'Модельный NAV, без сверки корпоративных действий/денежных потоков.'}")
-    if not stale and not fund and known>0:
-        for t,v in vals.items():
-            weight=v/known
-            if weight>config.get("max_equity_weight",.12):
-                report.append(f"Концентрация: {t} {fmt(weight*100,'%')}; проверить целевую долю. Не указание на продажу.")
-    else:
+    allocation=mp.allocation(config,policy,{t:m.get('close') for t,m in metrics.items()},valid,split_uncertain,bench_day)
+    if not allocation['complete']:
         report.append("Ребалансировка в точных лотах заблокирована: нет подтверждённой полной стоимости/спецификаций инструментов.")
+    report.extend(mp.describe_allocation(allocation,policy))
+    report.extend(split_notes)
     report += ["", "ТЕХНИКА | дата | цена | RSI14 | EMA20/50/200 | MACD hist | ATR% | RVOL | 5/21/63 сессии"]
     candidates=[]
     for t in watch:
@@ -355,7 +362,7 @@ def run(config, data_dir, no_telegram=False, handoff_dir=None):
         if m['jump_flag']: line+=" | скачок ≥20%: проверить корпоративные действия"
         if not valid(t): line+=" | непроверенный срез"
         report.append(line)
-        if valid(t) and candidate(m):
+        if mp.kind(t,policy)=='equity' and valid(t) and candidate(m):
             candidates.append(t)
             with db:
                 db.execute("INSERT OR IGNORE INTO watch_events VALUES(?,?,?,?,?)",(t,series[t][-1][0],"raw_breakout20_v1",m['close'],now.isoformat()))
@@ -373,7 +380,7 @@ def run(config, data_dir, no_telegram=False, handoff_dir=None):
     report += ["", "НАБЛЮДЕНИЯ", ("Кандидаты на дополнительное исследование (пробой 20-дневного максимума, EMA20>EMA50, RSI 50–75, RVOL≥1,5): "+", ".join(candidates)) if candidates else "Нет кандидатов по экспериментальному правилу либо данные не подтверждены.", "Правило НЕ прошло бэктест и не учитывает отчётность, санкции, дивиденды, ликвидность и комиссии. Не совершать сделку только по этому условию.","", "КАЧЕСТВО ДАННЫХ"]
     report.extend([f"{t}: {e}" for t,e in errors.items()])
     report.extend([f"{t}: отклонено строк {n}" for t,n in rejected.items()])
-    report += ["Источник: https://iss.moex.com/iss/ (history; выбранные board/market в конфиге). Ряды могут быть неполными и нескорректированными.","Нет прямого доступа к Сберу, проверки корпоративных действий, фундаментального анализа, ОФЗ и новостей. Этот файл содержит только количественный срез. Корреляции только по акциям и индексу. Не финансовый консультант."]
+    report += ["Источник: https://iss.moex.com/iss/ (history; выбранные board/market в конфиге). Ряды могут быть неполными; подтверждённые сплиты скорректированы в памяти, дивиденды не учтены.","Нет прямого доступа к Сберу, полного календаря корпоративных действий, фундаментального анализа, ОФЗ и новостей. Этот файл содержит только количественный срез. Корреляции только по акциям и индексу. Не финансовый консультант."]
     run_id=now.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
     path=data_dir/"reports"/f"market-{run_id}.txt"
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -385,13 +392,14 @@ def run(config, data_dir, no_telegram=False, handoff_dir=None):
     if handoff_dir is not None:
         from llm_review import atomic_json
         configured=bool(config.get('portfolio_snapshot_date') or config['positions'] or fund)
-        complete=bool(configured and not stale and not fund and not any(metrics[t].get('jump_flag') for t in config['positions']))
+        complete=allocation['complete']
         snapshot={"schema_version":1,"run_id":run_id,"generated_at":now.isoformat(),"as_of":bench_day,
                   "status":status,"benchmark":benchmark,"benchmark_ok":bench_ok,
-                  "instruments":{t:{"date":series[t][-1][0] if series[t] else None,"count":len(series[t]),"valid":valid(t),"metrics":metrics[t],"error":errors.get(t),"rejected":rejected.get(t,0)} for t in instruments},
-                  "portfolio":{"configured":configured,"complete":complete,"positions":{t:float(q) for t,q in config['positions'].items()},"snapshot_date":config.get('portfolio_snapshot_date'),"cash_rub":cash,"value_rub":known,"unresolved_fund":bool(fund),"max_weight_pct":config.get('max_equity_weight',.12)*100},
+                  "instruments":{t:{"date":series[t][-1][0] if series[t] else None,"count":len(series[t]),"valid":valid(t),"kind":mp.kind(t,policy),"split_uncertain":split_uncertain[t],"metrics":metrics[t],"error":errors.get(t),"rejected":rejected.get(t,0)} for t in instruments},
+                  "portfolio":{"configured":configured,"complete":complete,"positions":{t:float(q) for t,q in config['positions'].items()},"snapshot_date":config.get('portfolio_snapshot_date'),"cash_rub":cash,"value_rub":allocation['nav'],"unresolved_fund":bool(fund),"max_weight_pct":policy['max_equity_weight']*100},
+                  "allocation":allocation,
                   "breakout_candidates":candidates,"correlations":correlations,
-                  "limitations":["raw prices, no dividends/split adjustment","no fundamental or news data","no verified exchange calendar","experimental rules not backtested","portfolio is a static snapshot, not broker account"]}
+                  "limitations":["price returns; selected verified splits adjusted, no dividend adjustment","no fundamental or news data","no verified exchange calendar","experimental rules not backtested","portfolio is a static snapshot, not broker account"]}
         atomic_json(Path(handoff_dir)/"snapshot.json",snapshot)
     print(f"{status}: {path}; instruments={len(instruments)}, fetch_errors={len(errors)}, research_candidates={len(candidates)}")
     if not no_telegram:

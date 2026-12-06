@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "checked": "2026-12-06",
+  "target_weights": {
+    "equity": 0.6,
+    "real_estate": 0.15,
+    "liquidity": 0.25
+  },
+  "desired_equity_count": [
+    8,
+    12
+  ],
+  "max_equity_weight": 0.1,
+  "max_real_estate_fund_weight": 0.06,
+  "max_real_estate_manager_weight": 0.1,
+  "max_commodity_weight": 0.3,
+  "research_risk_fraction": 0.0025,
+  "round_trip_cost_each_side": 0.0035,
+  "min_reward_risk": 2,
+  "delay_minutes": 15,
+  "max_bar_age_minutes": 45,
+  "min_hourly_turnover_rub": 1000000,
+  "min_daily_turnover_rub": 10000000,
+  "real_estate": {
+    "XACCSK": {
+      "name": "Акцент 5",
+      "isin": "RU000A10DQF7",
+      "manager": "Акцент",
+      "focus": "Склад; один арендатор — Деловые линии",
+      "qualified_only": false,
+      "board": "TQBR",
+      "source": "https://www.moex.com/ru/funds/zpif/xaccsk",
+      "disclosure": "https://accent.ru/fonds/"
+    },
+    "RU000A109GQ8": {
+      "name": "Складская коллекция 2",
+      "isin": "RU000A109GQ8",
+      "manager": "Альфа-Капитал",
+      "focus": "Складская недвижимость",
+      "qualified_only": false,
+      "board": "TQBR",
+      "source": "https://www.moex.com/ru/funds/zpif/ru000a109gq8",
+      "disclosure": "https://www.alfacapital.ru/disclosure/pifs_closed/zpifn_stock2/information-docs"
+    },
+    "RU000A1034U7": {
+      "name": "Современный 7",
+      "isin": "RU000A1034U7",
+      "manager": "СФН",
+      "focus": "Арендная недвижимость",
+      "qualified_only": false,
+      "board": "TQBR",
+      "source": "https://www.moex.com/ru/funds/zpif/ru000a1034u7",
+      "disclosure": "https://www.sfn-am.ru/disclosure/fund/zpifn-arendnyy-biznes-7"
+    },
+    "RU000A1099U0": {
+      "name": "Современный 9",
+      "isin": "RU000A1099U0",
+      "manager": "СФН",
+      "focus": "Складская стратегия; проверить текущий состав и срок",
+      "qualified_only": false,
+      "board": "TQBR",
+      "source": "https://www.moex.com/ru/funds/zpif/ru000a1099u0",
+      "disclosure": "https://www.sfn-am.ru/disclosure/fund/fond-sovremennyi-9"
+    }
+  },
+  "excluded_qualified": [
+    "RU000A104YX8",
+    "RU000A1078J7",
+    "RU000A0ZZ5R2"
+  ],
+  "liquidity": [
+    "SBMM",
+    "LQDT",
+    "AKMM",
+    "TMON",
+    "RUB"
+  ],
+  "sectors": {
+    "SIBN": "oil",
+    "LKOH": "oil",
+    "ROSN": "oil",
+    "TATN": "oil",
+    "NVTK": "oil",
+    "GMKN": "metals",
+    "CHMF": "metals",
+    "NLMK": "metals",
+    "PLZL": "gold",
+    "PHOR": "fertilizer",
+    "SBER": "finance",
+    "SBERP": "finance",
+    "T": "finance",
+    "MOEX": "finance",
+    "X5": "consumer",
+    "MGNT": "consumer",
+    "YDEX": "technology",
+    "HEAD": "technology",
+    "IRAO": "utilities",
+    "MTSS": "telecom"
+  },
+  "issuer_aliases": {
+    "SBERP": "SBER"
+  },
+  "splits": {
+    "PLZL": [
+      {
+        "day": "2025-03-27",
+        "factor": 10,
+        "source": "https://www.moex.com/n88888"
+      }
+    ],
+    "GMKN": [
+      {
+        "day": "2024-04-08",
+        "factor": 100,
+        "source": "https://www.moex.com/n68799?nt=111"
+      }
+    ],
+    "T": [
+      {
+        "day": "2026-04-17",
+        "factor": 10,
+        "source": "https://spbexchange.ru/about/news/e5d3f05f-af83-4f0d-b85a-7dd6cfe6b98b/"
+      }
+    ]
+  }
+}

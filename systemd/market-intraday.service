@@ -1,0 +1,27 @@
+[Unit]
+Description=Delayed MOEX intraday research and new alerts
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/market-agent/intraday.enabled
+
+[Service]
+Type=oneshot
+User=market-agent
+Group=market-agent
+EnvironmentFile=/etc/market-agent/telegram.env
+UnsetEnvironment=SSL_CERT_FILE SSL_CERT_DIR
+# A full review in progress takes precedence; no parallel heavy LLM/collection.
+ExecCondition=/bin/sh -c 'case "$(/usr/bin/systemctl show -p ActiveState --value market-agent.service)" in activating|active|deactivating|reloading) exit 1;; *) exit 0;; esac'
+ExecStart=/usr/bin/python3 /opt/market-agent/intraday.py
+WorkingDirectory=/var/lib/market-agent
+TimeoutStartSec=10min
+MemoryMax=90M
+CPUQuota=40%
+Nice=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=/var/lib/market-analyst
+ReadWritePaths=/var/lib/market-agent
